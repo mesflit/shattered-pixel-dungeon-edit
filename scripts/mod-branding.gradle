@@ -1,0 +1,34 @@
+// Gradle init script for Shattered PD Edit branding without modifying upstream build.gradle.
+// Applied via: ./gradlew -I scripts/mod-branding.gradle ...
+
+gradle.afterProject { proj ->
+    if (proj == proj.rootProject) {
+        proj.allprojects {
+            ext.appName = 'Shattered PD Edit'
+        }
+    }
+
+    if (proj.name == 'android') {
+        proj.android {
+            defaultConfig {
+                applicationId 'com.shatteredpixel.shatteredpixeldungeon.edit'
+                manifestPlaceholders = [appName: 'Shattered PD Edit']
+            }
+        }
+    }
+
+    if (proj.name == 'ios') {
+        proj.tasks.matching { it.name == 'updateRoboVMProps' }.configureEach { task ->
+            task.doLast {
+                def propsFile = proj.file('robovm.properties')
+                if (propsFile.exists()) {
+                    def props = new Properties()
+                    propsFile.withInputStream { props.load(it) }
+                    props.setProperty('appName', 'Shattered PD Edit')
+                    props.setProperty('appApplePackageName', 'com.shatteredpixel.shatteredpixeldungeon.edit.apple')
+                    propsFile.withWriter { props.store(it, 'Dynamically generated for Shattered PD Edit') }
+                }
+            }
+        }
+    }
+}

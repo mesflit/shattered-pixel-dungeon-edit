@@ -1,0 +1,210 @@
+name: Build & Release All Platforms
+
+on:
+  push:
+    branches: [ master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version_name: ${{ steps.meta.outputs.version_name }}
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify EditMod hook
+        run: python3 scripts/ensure-hook.py --verify
+      - name: Extract version from build.gradle
+        id: meta
+        run: |
+          VER=$(grep -E "appVersionName\s*=" build.gradle | sed -E "s/.*['\"]([^'\"]+)['\"].*/\1/")
+          echo "version_name=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=v${VER}-edit" >> "$GITHUB_OUTPUT"
+          echo "Detected upstream version: ${VER}"
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Accept Android SDK licenses
+        run: |
+          mkdir -p "$ANDROID_HOME/licenses"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+      - name: Build Android Release APK
+        run: ./gradlew -I scripts/mod-branding.gradle :android:assembleRelease --no-daemon
+      - name: Sign Android APK
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASS: ${{ secrets.ANDROID_STORE_PASS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          UNSIGNED_APK=$(find android/build/outputs/apk/release -name "*.apk" | head -n 1)
+          echo "Found APK: $UNSIGNED_APK"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > mod.keystore
+            ALIAS="${ANDROID_KEY_ALIAS:-shattered-edit}"
+            SPASS="${ANDROID_STORE_PASS:-shatterededit}"
+            KPASS="${ANDROID_KEY_PASS:-$SPASS}"
+          else
+            ALIAS="shattered-edit"
+            SPASS="shatterededit"
+            KPASS="shatterededit"
+            keytool -genkeypair -v -keystore mod.keystore -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$SPASS" -keypass "$KPASS" \
+              -dname "CN=ShatteredPDEdit, O=Mod, C=US"
+          fi
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED_APK" aligned.apk
+          "$BUILD_TOOLS/apksigner" sign --ks mod.keystore --ks-key-alias "$ALIAS" \
+            --ks-pass "pass:$SPASS" --key-pass "pass:$KPASS" \
+            --out "ShatteredPD-Edit-${{ needs.version.outputs.version_name }}-Android.apk" aligned.apk
+          "$BUILD_TOOLS/apksigner" verify "ShatteredPD-Edit-${{ needs.version.outputs.version_name }}-Android.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: ShatteredPD-Edit-*-Android.apk
+
+  desktop-jar:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Universal Desktop JAR
+        run: |
+          ./gradlew -I scripts/mod-branding.gradle :desktop:release --no-daemon
+          JAR=$(find desktop/build/libs -name "*.jar" | head -n 1)
+          cp "$JAR" "ShatteredPD-Edit-${{ needs.version.outputs.version_name }}-Universal.jar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-universal-jar
+          path: ShatteredPD-Edit-*-Universal.jar
+
+  desktop-linux:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Linux Native Package
+        run: |
+          ./gradlew -I scripts/mod-branding.gradle :desktop:jpackageImage --no-daemon
+          tar -czf "ShatteredPD-Edit-${{ needs.version.outputs.version_name }}-Linux-x64.tar.gz" -C desktop/build/jpackage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux
+          path: ShatteredPD-Edit-*-Linux-x64.tar.gz
+
+  desktop-windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Windows Native Package
+        shell: pwsh
+        run: |
+          ./gradlew -I scripts/mod-branding.gradle :desktop:jpackageImage --no-daemon
+          Compress-Archive -Path "desktop/build/jpackage/*" -DestinationPath "ShatteredPD-Edit-${{ needs.version.outputs.version_name }}-Windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: ShatteredPD-Edit-*-Windows-x64.zip
+
+  desktop-macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build macOS Native App
+        run: |
+          ./gradlew -I scripts/mod-branding.gradle :desktop:jpackageImage --no-daemon
+          (cd desktop/build/jpackage && zip -ry "../../../ShatteredPD-Edit-${{ needs.version.outputs.version_name }}-macOS.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          path: ShatteredPD-Edit-*-macOS.zip
+
+  ios:
+    needs: version
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Unsigned iOS IPA (Sideload)
+        run: |
+          ./gradlew -I scripts/mod-branding.gradle :ios:createIPA -Probovm.iosSkipSigning=true --no-daemon
+          IPA=$(find ios/build/robovm -name "*.ipa" | head -n 1)
+          if [ -n "$IPA" ]; then
+            cp "$IPA" "ShatteredPD-Edit-${{ needs.version.outputs.version_name }}-iOS-unsigned.ipa"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ios-ipa
+          path: ShatteredPD-Edit-*-iOS-unsigned.ipa
+          if-no-files-found: ignore
+
+  release:
+    needs: [ version, android, desktop-jar, desktop-linux, desktop-windows, desktop-macos, ios ]
+    if: always() && needs.android.result == 'success' && needs.desktop-jar.result == 'success' && needs.desktop-linux.result == 'success' && needs.desktop-windows.result == 'success' && needs.desktop-macos.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag_name }}
+          VER: ${{ needs.version.outputs.version_name }}
+        run: |
+          ls -la dist/
+          NOTES="Shattered Pixel Dungeon v${VER} with native Edit Mode (Hero stats, Item spawner, Inventory editor, Buffs/Mobs, World & Universal Value Inspector). Auto-synced with upstream."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "Shattered PD Edit v${VER}" --notes "$NOTES"
+          fi

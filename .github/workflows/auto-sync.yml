@@ -1,0 +1,109 @@
+name: Auto-Sync Upstream SPD
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: auto-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      updated: ${{ steps.merge.outputs.updated }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: master
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Fetch and merge upstream Shattered Pixel Dungeon
+        id: merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/00-Evan/shattered-pixel-dungeon.git || git remote set-url upstream https://github.com/00-Evan/shattered-pixel-dungeon.git
+          git fetch upstream master --tags
+
+          BEHIND=$(git rev-list --count HEAD..upstream/master)
+          echo "Commits behind upstream/master: $BEHIND"
+          if [ "$BEHIND" -eq 0 ]; then
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git merge upstream/master --no-edit; then
+            CONFLICTS=$(git diff --name-only --diff-filter=U)
+            echo "Conflicts detected: $CONFLICTS"
+            WND_GAME="core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/windows/WndGame.java"
+            if [ "$CONFLICTS" = "$WND_GAME" ]; then
+              git checkout --theirs "$WND_GAME"
+              python3 scripts/ensure-hook.py
+              git add "$WND_GAME"
+              git commit --no-edit
+            else
+              echo "Unresolved non-hook conflict: $CONFLICTS" > sync-error.log
+              git merge --abort
+              exit 1
+            fi
+          fi
+
+          python3 scripts/ensure-hook.py
+          if ! git diff --quiet; then
+            git add core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/windows/WndGame.java
+            git commit -m "chore: restore EditMod hook after upstream merge"
+          fi
+
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify compilation before pushing
+        if: steps.merge.outputs.updated == 'true'
+        id: verify
+        run: |
+          mkdir -p "$ANDROID_HOME/licenses"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          ./gradlew -I scripts/mod-branding.gradle :core:compileJava :desktop:compileJava :android:compileDebugJavaWithJavac --no-daemon 2>&1 | tee sync-error.log
+
+      - name: Push verified update to master
+        if: steps.merge.outputs.updated == 'true' && steps.verify.outcome == 'success'
+        run: |
+          git push origin master
+
+      - name: Open issue on sync or build failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LOG_TAIL=$(tail -n 60 sync-error.log 2>/dev/null || echo "Check Actions run log.")
+          TITLE="Auto-sync failed against upstream SPD"
+          BODY=$(printf "Automatic upstream sync failed. \`master\` was NOT modified.\n\nRun: %s/%s/actions/runs/%s\n\n\`\`\`\n%s\n\`\`\`" \
+            "${{ github.server_url }}" "${{ github.repository }}" "${{ github.run_id }}" "$LOG_TAIL")
+          EXISTING=$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+
+  build-updated:
+    needs: sync
+    if: needs.sync.outputs.updated == 'true'
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: write
+    secrets: inherit
