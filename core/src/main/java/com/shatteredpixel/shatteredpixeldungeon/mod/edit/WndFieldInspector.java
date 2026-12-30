@@ -55,8 +55,10 @@ public class WndFieldInspector extends Window {
 
 	private int winWidth;
 	private int winHeight;
+	private float listTop;
+	private float listHeight;
 
-	private ScrollPane listPane;
+	private EditScrollPane listPane;
 	private RedButton btnFilter;
 	private final ArrayList<FieldRow> rows = new ArrayList<>();
 
@@ -104,22 +106,23 @@ public class WndFieldInspector extends Window {
 		btnFilter.setRect(0, top, winWidth, 16);
 		add(btnFilter);
 
-		float listTop = btnFilter.bottom() + 2;
-		float listHeight = winHeight - listTop;
+		listTop = btnFilter.bottom() + 2;
+		listHeight = winHeight - listTop;
 
-		listPane = new ScrollPane(new Component()) {
-			@Override
-			public void onClick(float x, float y) {
-				for (FieldRow row : rows) {
-					if (row.onClick(x, y)) break;
-				}
-			}
-		};
+		listPane = new EditScrollPane();
 		add(listPane);
 
 		resize(winWidth, winHeight);
 		listPane.setRect(0, listTop, winWidth, listHeight);
 		rebuildList();
+	}
+
+	@Override
+	public void offset(int xOffset, int yOffset) {
+		super.offset(xOffset, yOffset);
+		if (listPane != null) {
+			listPane.setRect(0, listTop, winWidth, listHeight);
+		}
 	}
 
 	private void rebuildList() {
@@ -130,7 +133,7 @@ public class WndFieldInspector extends Window {
 		}
 
 		Component content = listPane.content();
-		content.clear();
+		listPane.clearContent();
 		rows.clear();
 
 		List<EditReflection.FieldEntry> all = EditReflection.getFields(targetObj, targetClass, staticOnly);
@@ -236,7 +239,7 @@ public class WndFieldInspector extends Window {
 		rebuildList();
 	}
 
-	private class FieldRow extends Component {
+	private class FieldRow extends Component implements EditScrollPane.ScrollClickable {
 		private final EditReflection.FieldEntry entry;
 		private ColorBlock bg;
 		private ColorBlock sep;
@@ -300,7 +303,8 @@ public class WndFieldInspector extends Window {
 			PixelScene.align(txtName);
 		}
 
-		public boolean onClick(float px, float py) {
+		@Override
+		public boolean handleScrollClick(float px, float py) {
 			if (inside(px, py)) {
 				if (entry.isDirectlyEditable() || entry.isInspectableObject()) {
 					Sample.INSTANCE.play(Assets.Sounds.CLICK, 0.7f, 0.7f, 1.2f);

@@ -88,8 +88,15 @@ public class WndEdit extends WndTabbed {
 	private final BuffsMobsTab buffsTab;
 	private final WorldTab worldTab;
 
+	private static WndEdit INSTANCE = null;
+
 	public WndEdit() {
 		super();
+
+		if (INSTANCE != null) {
+			INSTANCE.hide();
+		}
+		INSTANCE = this;
 
 		int targetW = PixelScene.landscape() ? 196 : 126;
 		int targetH = PixelScene.landscape() ? 146 : 168;
@@ -212,6 +219,14 @@ public class WndEdit extends WndTabbed {
 	}
 
 	@Override
+	public void destroy() {
+		super.destroy();
+		if (INSTANCE == this) {
+			INSTANCE = null;
+		}
+	}
+
+	@Override
 	public void offset(int xOffset, int yOffset) {
 		super.offset(xOffset, yOffset);
 		heroTab.layout();
@@ -301,7 +316,7 @@ public class WndEdit extends WndTabbed {
 
 			Component content = pane.content();
 			float scrollY = content.camera != null ? content.camera.scroll.y : 0;
-			content.clear();
+			pane.clearContent();
 
 			int w = (int) width - 4;
 			float pos = 0;
@@ -932,7 +947,7 @@ public class WndEdit extends WndTabbed {
 			btnMobsMode.textColor(EditMod.lastBuffMode == 1 ? Window.TITLE_COLOR : 0xFFFFFF);
 
 			Component content = pane.content();
-			content.clear();
+			pane.clearContent();
 
 			int w = (int) width - 4;
 			float pos = 0;
@@ -1258,7 +1273,7 @@ public class WndEdit extends WndTabbed {
 
 		public void refresh() {
 			Component content = pane.content();
-			content.clear();
+			pane.clearContent();
 
 			int w = (int) width - 4;
 			float pos = 0;

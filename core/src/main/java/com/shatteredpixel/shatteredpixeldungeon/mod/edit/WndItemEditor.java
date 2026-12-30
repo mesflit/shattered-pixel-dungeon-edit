@@ -76,6 +76,14 @@ public class WndItemEditor extends Window {
 		rebuild();
 	}
 
+	@Override
+	public void offset(int xOffset, int yOffset) {
+		super.offset(xOffset, yOffset);
+		if (scrollPane != null) {
+			scrollPane.setRect(0, 0, winWidth, winHeight);
+		}
+	}
+
 	private void notifyChanged() {
 		Item.updateQuickslot();
 		if (onChange != null) onChange.run();
@@ -85,7 +93,7 @@ public class WndItemEditor extends Window {
 	private void rebuild() {
 		Component content = scrollPane.content();
 		float scrollY = content.camera != null ? content.camera.scroll.y : 0;
-		content.clear();
+		scrollPane.clearContent();
 
 		int w = winWidth - 4;
 		float pos = 0;
