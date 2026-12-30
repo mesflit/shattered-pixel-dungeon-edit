@@ -56,7 +56,6 @@ jobs:
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           UNSIGNED_APK=$(find android/build/outputs/apk/release -name "*.apk" | head -n 1)
-          echo "Found APK: $UNSIGNED_APK"
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
           if [ -n "$ANDROID_KEYSTORE_B64" ]; then
             echo "$ANDROID_KEYSTORE_B64" | base64 -d > mod.keystore
@@ -141,9 +140,33 @@ jobs:
           name: desktop-windows
           path: ShatteredPD-Edit-*-Windows-x64.zip
 
+  release:
+    needs: [ version, android, desktop-jar, desktop-linux, desktop-windows ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag_name }}
+          VER: ${{ needs.version.outputs.version_name }}
+        run: |
+          ls -la dist/
+          NOTES="Shattered Pixel Dungeon v${VER} with native Edit Mode (Hero stats, Item spawner, Inventory editor, Buffs/Mobs, World & Universal Value Inspector). Auto-synced with upstream."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "Shattered PD Edit v${VER}" --notes "$NOTES"
+          fi
+
   desktop-macos:
-    needs: version
-    runs-on: macos-latest
+    needs: [ version, release ]
+    runs-on: macos-14
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -159,10 +182,15 @@ jobs:
         with:
           name: desktop-macos
           path: ShatteredPD-Edit-*-macOS.zip
+      - name: Attach macOS build to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag_name }}
+        run: gh release upload "$TAG" ShatteredPD-Edit-*-macOS.zip --clobber
 
   ios:
-    needs: version
-    runs-on: macos-latest
+    needs: [ version, release ]
+    runs-on: macos-14
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -184,27 +212,12 @@ jobs:
           name: ios-ipa
           path: ShatteredPD-Edit-*-iOS-unsigned.ipa
           if-no-files-found: ignore
-
-  release:
-    needs: [ version, android, desktop-jar, desktop-linux, desktop-windows, desktop-macos, ios ]
-    if: always() && needs.android.result == 'success' && needs.desktop-jar.result == 'success' && needs.desktop-linux.result == 'success' && needs.desktop-windows.result == 'success' && needs.desktop-macos.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Publish GitHub Release
+      - name: Attach iOS build to Release
+        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.version.outputs.tag_name }}
-          VER: ${{ needs.version.outputs.version_name }}
         run: |
-          ls -la dist/
-          NOTES="Shattered Pixel Dungeon v${VER} with native Edit Mode (Hero stats, Item spawner, Inventory editor, Buffs/Mobs, World & Universal Value Inspector). Auto-synced with upstream."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            gh release create "$TAG" dist/* --title "Shattered PD Edit v${VER}" --notes "$NOTES"
+          if ls ShatteredPD-Edit-*-iOS-unsigned.ipa 1>/dev/null 2>&1; then
+            gh release upload "$TAG" ShatteredPD-Edit-*-iOS-unsigned.ipa --clobber
           fi
