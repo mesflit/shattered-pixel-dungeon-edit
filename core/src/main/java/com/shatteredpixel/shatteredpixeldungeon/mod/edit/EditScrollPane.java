@@ -38,14 +38,27 @@ public class EditScrollPane extends ScrollPane {
 		boolean handleScrollClick(float x, float y);
 	}
 
+	private static class ContentGroup extends Component {
+		ArrayList<Gizmo> snapshot() {
+			return members == null ? null : new ArrayList<>(members);
+		}
+	}
+
+	private final ContentGroup contentGroup;
+
 	public EditScrollPane() {
-		super(new Component());
+		this(new ContentGroup());
+	}
+
+	private EditScrollPane(ContentGroup group) {
+		super(group);
+		this.contentGroup = group;
 	}
 
 	@Override
 	public void onClick(float x, float y) {
-		if (content == null || content.members == null) return;
-		ArrayList<Gizmo> snapshot = new ArrayList<>(content.members);
+		ArrayList<Gizmo> snapshot = contentGroup.snapshot();
+		if (snapshot == null) return;
 		for (int i = snapshot.size() - 1; i >= 0; i--) {
 			Gizmo g = snapshot.get(i);
 			if (g instanceof ScrollClickable && g.active && g.visible) {

@@ -64,11 +64,11 @@ public class EditMod {
 	public static int lastSpawnMode = 0;
 	public static int lastBuffMode = 0;
 
-	public static RedButton createMenuButton(final Window parent) {
+	public static RedButton createMenuButton(final Window parentWindow) {
 		RedButton btn = new RedButton(EditStrings.menuButton()) {
 			@Override
 			protected void onClick() {
-				if (parent != null) parent.hide();
+				if (parentWindow != null) parentWindow.hide();
 				open();
 			}
 		};
